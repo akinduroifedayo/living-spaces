@@ -186,7 +186,8 @@ class Q14EnumerationTests(CoreCase):
         self.walk([["g", "h", "f"], ["e", "c", "b"], ["d", "a"]],
                   total=8, order="-rank", limit=3)
         self.walk([["b"], ["c"]], total=2, where={"rank": None}, order="rank", limit=1)
-        self.walk([["a"], ["d"]], total=2, where={"rank": 0}, order="rank", limit=1)
+        self.walk([["d"]], total=1, where={"rank": 0}, order="rank", limit=1)
+        self.walk([["a"]], total=1, where={"rank": False}, order="rank", limit=1)
 
     def test_equality_filters_source_overrides_and_canonical_key_order(self):
         entries = [(rid, {"status": "reading", "title": title, "kind": kind}, {})
