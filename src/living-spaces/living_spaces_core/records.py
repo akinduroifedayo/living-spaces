@@ -114,6 +114,29 @@ def _field(record, name):
     return value if value is not None else (record["source"] or {}).get(name)
 
 
+def _json_equal(left, right):
+    pairs = [(left, right)]
+    while pairs:
+        a, b = pairs.pop()
+        if a is b:
+            continue
+        if isinstance(a, dict) and isinstance(b, dict):
+            if a.keys() != b.keys():
+                return False
+            pairs.extend((value, b[key]) for key, value in a.items())
+        elif isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                return False
+            pairs.extend(zip(a, b))
+        elif isinstance(a, bool) or isinstance(b, bool) or a != b:
+            return False
+    return True
+
+
+def _matches(record, where):
+    return not where or all(_json_equal(_field(record, key), value) for key, value in where.items())
+
+
 def _query_args(collection, where, order, limit, offset):
     limits.identifier(collection, "collection")
     limits.integer(limit, "limit")
@@ -126,7 +149,7 @@ def _query_args(collection, where, order, limit, offset):
 
 def _select(rows, *, where=None, order=None, limit=500, offset=0):
     """Filter, order and page one collection's records (sorted by id). Shared by live and snapshot reads."""
-    rows = [row for row in rows if all(_field(row, field) == value for field, value in (where or {}).items())]
+    rows = [row for row in rows if _matches(row, where)]
     def sort_key(record):
         value = _field(record, order.lstrip("-")) if order else None
         if value is None:
@@ -259,12 +282,12 @@ def _upsert_source(conn, sid, collection, rid, source, source_meta, *, actor):
     meta = limits.object_json(source_meta, limits.SOURCE_BYTES, "source metadata")
     limits.text(actor, "actor")
     row = _row(conn, sid, collection, rid)
-    if row and json.loads(row["source"] or "null") == source:
+    if row and _json_equal(json.loads(row["source"] or "null"), source):
         previous_meta = json.loads(row["source_meta"] or "{}")
         stable_meta = {key: value for key, value in source_meta.items() if key != "fetched_at"}
         previous_stable = {key: value for key, value in previous_meta.items() if key != "fetched_at"}
         # Fetch timestamps alone do not turn an unchanged source into a record edit.
-        if stable_meta == previous_stable:
+        if _json_equal(stable_meta, previous_stable):
             return "unchanged"
     at, rev = db.now(), _next_rev(conn, sid, collection, rid)
     if row:

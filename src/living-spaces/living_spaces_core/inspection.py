@@ -465,7 +465,7 @@ class PassiveAdapter:
                 raise SpacesError("limit", "Collection is too large to query during inspection")
             self._check_deadline()
             record = records._record(row)
-            if all(records._field(record, field) == value for field, value in (where or {}).items()):
+            if records._matches(record, where):
                 rows.append(record)
         self._check_deadline()
         return self._order_and_page(rows, order, limit, offset)

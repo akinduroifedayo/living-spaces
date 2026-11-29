@@ -152,6 +152,8 @@ upsert_source(sid, collection, rid, source: dict, source_meta: dict, *, actor) -
 changes_since(sid, seq: int, limit=500) -> {"seq": latest, "changes":[{"seq","collection","id","op","rev","actor","at"}]}
 create_recovery_point(sid, reason) -> id;  list_recovery_points(sid);  restore_recovery_point(sid, id, *, actor)
 # Record = {"collection","id","data":{},"source":{}|None,"source_meta":{}|None,"rev","created_at","updated_at","updated_by"}
+# Filters and source change detection compare JSON values: false differs from 0 and true differs from 1,
+# including inside arrays and objects. Equal numbers and reordered object keys still match.
 # grants.py
 CAPABILITIES = {"data": ..., "logs": ..., "net": ...}   # labels, descriptions, default purposes (section 5). No refresh capability
 list_grants(sid) -> [Grant];  check(sid, capability, scope_need: dict|None=None) -> None | raises not_granted
