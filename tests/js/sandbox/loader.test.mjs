@@ -32,6 +32,62 @@ function loaderFixture(files = [], scripts = []) {
 }
 const reply = (f, message, result) => f.port.onmessage({ data: { v: 1, id: message.id, ok: true, result } })
 
+test('quiet entry reports its lifecycle before any diagnostics timer callback', async () => {
+  for (const [files, lifecycle] of [
+    [[{ path: 'index.html', mime: 'text/html', text: '<main>pixels</main>' }], 'loaded'],
+    [[], 'failed']
+  ]) {
+    const f = loaderFixture(files)
+    await tick()
+    assert.equal(f.messages.length, 1)
+    assert.equal(f.messages[0].op, 'log')
+    assert.equal(f.messages[0].args.lifecycle, lifecycle)
+    reply(f, f.messages[0], { stored: f.messages[0].args.entries.length })
+    await tick()
+    assert.equal(f.messages.length, 1, 'acknowledgement does not resend the lifecycle')
+  }
+})
+
+test('entry completion waits for an in-flight batch then reports lifecycle once', async () => {
+  for (const response of ['stored', 'throttled', 'busy', 'not_granted']) {
+    const script = { attributes: [{ name: 'type', value: 'module' }], type: 'module', textContent: 'export {}', remove() {} }
+    const f = loaderFixture([{ path: 'index.html', mime: 'text/html', text: '' }], [script])
+    vm.runInContext('console.warn("before load")', f.context)
+    f.timers[0].fn()
+    const first = f.messages[0]
+    assert.equal(first.args.lifecycle, undefined)
+    f.document.body.children.at(-1).onload()
+    await tick()
+    assert.equal(f.messages.length, 1, 'only one batch can be in flight')
+    if (response === 'stored' || response === 'throttled') {
+      reply(f, first, { stored: response === 'stored' ? first.args.entries.length : 0, throttled: response === 'throttled' })
+    } else {
+      f.port.onmessage({ data: { v: 1, id: first.id, ok: false, error: { code: response, message: response } } })
+    }
+    await tick()
+    assert.equal(f.messages.length, response === 'not_granted' ? 1 : 2)
+    if (response === 'not_granted') {
+      f.timers[0].fn()
+      assert.equal(f.messages.length, 1, 'terminal denial prevents lifecycle delivery too')
+      continue
+    }
+    const lifecycle = f.messages[1]
+    assert.equal(lifecycle.args.lifecycle, 'loaded')
+    if (response === 'throttled') assert.deepEqual(lifecycle.args.entries, first.args.entries)
+    if (response === 'busy') assert.equal(lifecycle.args.unconfirmed, first.args.entries.length)
+    reply(f, lifecycle, { stored: 0, throttled: true })
+    await tick()
+    assert.equal(f.messages.length, 2, 'backpressure does not start an immediate retry loop')
+    f.timers[0].fn()
+    assert.equal(f.messages.length, 3)
+    assert.equal(f.messages[2].args.lifecycle, 'loaded')
+    reply(f, f.messages[2], { stored: f.messages[2].args.entries.length })
+    await tick()
+    f.timers[0].fn()
+    assert.equal(f.messages.length, 3, 'acknowledged lifecycle is not resent')
+  }
+})
+
 test('frame API translates collection methods into the frozen envelopes', async () => {
   const f = loaderFixture()
   const query = f.api.query('papers', { where: { status: 'reading' }, order: '-updated_at', limit: 10 })
