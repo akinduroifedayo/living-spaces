@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { spaceLoader, projectResolver } from '../../../src/guest/loader.mjs'
+import { guestPort } from './guest-port.mjs'
 
 // Synthetic bounded DOM/message-port fixtures following loader.test.mjs, never native evidence.
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -26,10 +27,7 @@ function loaderFixture() {
     parent, addEventListener: (name, callback) => events.set(name, callback),
     removeEventListener: name => events.delete(name)
   }
-  const port = {
-    postMessage: message => messages.push(structuredClone(message)),
-    close() { this.closed = true }
-  }
+  const port = guestPort(messages)
   const DOMParser = class {
     parseFromString() {
       return {
@@ -109,7 +107,7 @@ test('Q14 loader returns complete pages and continues only on explicit queryPage
   const continuation = { where: { status: 'reading' }, order: 'rank', limit: 2, cursor }
   const next = f.api.queryPage('papers', continuation)
   assert.deepEqual(f.messages[1], {
-    v: 1, id: 2, op: 'data.query', args: { ...continuation, collection: 'papers', page: true }
+    v: 1, id: 3, op: 'data.query', args: { ...continuation, collection: 'papers', page: true }
   })
   reply(f, f.messages[1], lastPage)
   assert.deepEqual(await next, lastPage)
@@ -150,7 +148,7 @@ test('Q14 loader propagates typed expiry unchanged without a hidden restart', as
     assert.equal('next_cursor' in error, false)
     return true
   })
-  f.port.onmessage({ data: { v: 1, id: 1, ok: false, error: expiry } })
+  f.port.onmessage({ data: { v: 1, id: f.messages[0].id, ok: false, error: expiry } })
   await rejection
   await tick()
   assert.equal(f.messages.length, 1)

@@ -91,6 +91,12 @@ def _collection(conn, sid, op, actor):
             records._delete(conn, sid, op["from"], row["id"], actor=actor, base_rev=row["rev"])
 
 
+def repair_entryless_heads(conn):
+    conn.execute("""UPDATE spaces SET status='building' WHERE status='active' AND NOT EXISTS (
+        SELECT 1 FROM revisions r, json_each(r.files) f
+        WHERE r.space=spaces.id AND r.rev=spaces.head_rev AND f.key=json_extract(r.manifest,'$.entry'))""")
+
+
 def grant_internet_access(conn):
     from . import grants
 

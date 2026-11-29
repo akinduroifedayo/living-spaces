@@ -465,7 +465,7 @@ class PassiveAdapter:
                 raise SpacesError("limit", "Collection is too large to query during inspection")
             self._check_deadline()
             record = records._record(row)
-            if all(records._field(record, field) == value for field, value in (where or {}).items()):
+            if records._matches(record, where):
                 rows.append(record)
         self._check_deadline()
         return self._order_and_page(rows, order, limit, offset)
@@ -1502,36 +1502,59 @@ def _journey(run, steps, deadline, report):
             if frame not in run.worlds:
                 raise _VisualFailed("canvas_unavailable")
             session = run.owner(frame)
+            action = """function(s, perform) {
+              let el = this;
+              if (!perform) {
+                try { el = document.querySelector(s.selector) } catch { return 'selector_invalid' }
+                if (!el) return 'target missing';
+              }
+              const r = el.getBoundingClientRect(), css = getComputedStyle(el);
+              if (!el.isConnected || el.matches(':disabled') || el.closest('[inert]') || !r.width || !r.height ||
+                  css.visibility !== 'visible' || css.display === 'none') return 'target_unavailable';
+              if (s.action === 'type' && (!el.matches('input,textarea') || el.readOnly || el.type === 'password'))
+                return 'target_not_editable';
+              if (s.action === 'select' && (!el.matches('select') ||
+                  !Array.from(el.options).some(o=>o.value===s.value && !o.disabled))) return 'option_missing';
+              if (!perform) {
+                el.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
+                return el;
+              }
+              if ((s.action === 'type' || s.action === 'key') && document.activeElement !== el)
+                return 'target_unavailable';
+              if (s.action === 'click') el.click();
+              if (s.action === 'select') {
+                el.value = s.value;
+                el.dispatchEvent(new Event('input',{bubbles:true}));
+                el.dispatchEvent(new Event('change',{bubbles:true}));
+              }
+              return 'performed';
+            }"""
             result = b.call("Runtime.evaluate", {
-                "contextId": run.worlds[frame], "returnByValue": True, "timeout": step["timeout_ms"],
-                "expression": """(() => {
-                  const s = JSON.parse(%s);
-                  let el;
-                  try { el = document.querySelector(s.selector) } catch { return {outcome:'refused', reason:'selector_invalid'} }
-                  if (!el) return {outcome:'target missing'};
-                  const r = el.getBoundingClientRect(), css = getComputedStyle(el);
-                  if (el.matches(':disabled') || el.closest('[inert]') || !r.width || !r.height ||
-                      css.visibility !== 'visible' || css.display === 'none') return {outcome:'refused', reason:'target_unavailable'};
-                  el.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
-                  el.focus();
-                  if (s.action === 'click') el.click();
-                  if (s.action === 'type' && (!el.matches('input,textarea') || el.readOnly || el.type === 'password'))
-                    return {outcome:'refused', reason:'target_not_editable'};
-                  if (s.action === 'select') {
-                    if (!el.matches('select') || !Array.from(el.options).some(o=>o.value===s.value && !o.disabled))
-                      return {outcome:'refused', reason:'option_missing'};
-                    el.value = s.value;
-                    el.dispatchEvent(new Event('input',{bubbles:true}));
-                    el.dispatchEvent(new Event('change',{bubbles:true}));
-                  }
-                  return {outcome:'performed'};
-                })()""" % json.dumps(json.dumps(step))}, session)
-            value = result.get("result", {}).get("value")
+                "contextId": run.worlds[frame], "timeout": step["timeout_ms"],
+                "expression": f"({action})(JSON.parse({json.dumps(json.dumps(step))}), false)"}, session)
+            remote = result.get("result", {})
+            if remote.get("subtype") == "node" and remote.get("objectId"):
+                target = remote["objectId"]
+                try:
+                    b.call("DOM.focus", {"objectId": target}, session)
+                except RuntimeError as exc:
+                    if step["action"] != "click" or str(exc) != "Element is not focusable":
+                        item.update(outcome="refused", reason="target_unavailable")
+                        raise _VisualFailed("interaction_failed") from exc
+                result = b.call("Runtime.callFunctionOn", {
+                    "objectId": target, "functionDeclaration": action,
+                    "arguments": [{"value": step}, {"value": True}], "returnByValue": True}, session)
+                b.send("Runtime.releaseObject", {"objectId": target}, session)
+                remote = result.get("result", {})
             if time.monotonic() >= b.deadline:
                 raise _Timeout()
-            if not isinstance(value, dict) or value.get("outcome") not in ("performed", "target missing", "refused"):
+            status = remote.get("value")
+            if status in ("performed", "target missing"):
+                item.update(outcome=status)
+            elif status in ("selector_invalid", "target_unavailable", "target_not_editable", "option_missing"):
+                item.update(outcome="refused", reason=status)
+            else:
                 raise _VisualFailed("interaction_failed")
-            item.update(value)
             if item["outcome"] == "performed":
                 if step["action"] == "type":
                     b.call("Input.insertText", {"text": step["text"]}, session)

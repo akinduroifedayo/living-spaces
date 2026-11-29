@@ -224,7 +224,8 @@ def connect() -> sqlite3.Connection:
                 conn.executescript(DDL)
                 conn.execute("BEGIN IMMEDIATE")
                 from .migrations import (grant_internet_access, link_native_upkeep,
-                                         add_action_refusal_reason, add_runtime_diagnostics)
+                                         add_action_refusal_reason, add_runtime_diagnostics, repair_entryless_heads)
+                repair_entryless_heads(conn)
                 grant_internet_access(conn)
                 link_native_upkeep(conn)
                 add_action_refusal_reason(conn)

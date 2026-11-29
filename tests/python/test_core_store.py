@@ -115,6 +115,18 @@ class ProjectTests(CoreCase):
         projects.write_files(sid, files={"index.html": "Ready"}, author="user", summary="Ready")
         self.assertEqual(projects.get_space(sid)["status"], "active")
 
+    def test_removing_and_restoring_entry_recomputes_status_without_rewinding_note(self):
+        ready = self.write({"main.html": "Ready"}, manifest={"entry": "main.html"})
+        missing = self.write({"main.html": None})
+        after_delete = projects.get_space(self.sid)["status"]
+        note = self.put()
+        projects.restore_revision(self.sid, ready["rev"], author="user")
+        after_restore = projects.get_space(self.sid)["status"]
+        projects.restore_revision(self.sid, missing["rev"], author="user")
+        self.assertEqual(records.get(self.sid, "papers", "paper"), note)
+        self.assertEqual([after_delete, after_restore, projects.get_space(self.sid)["status"]],
+                         ["building", "active", "building"])
+
     def test_space_json_is_manifest_not_project_file(self):
         manifest = {"name": "Renamed", "entry": "main.html", "accent": "bad", "icon": "bad icon", "data": {"version": 1}}
         self.write({"space.json": json.dumps(manifest), "main.html": "Ready"})
@@ -268,6 +280,30 @@ class RecordTests(CoreCase):
         self.assertEqual(records.upsert_source(self.sid, "papers", "paper", {"title": "Updated title"}, {"fetched_at": 3}, actor="upkeep:manual"), "unchanged")
         self.assertEqual(records.changes_since(self.sid, seq)["changes"], [])
         self.assertEqual(records.get(self.sid, "papers", "paper")["rev"], before["rev"])
+
+    def test_refresh_persists_type_changes_in_source_and_provenance(self):
+        for field, before, after in (("source", 0, False), ("source_meta", True, 1)):
+            with self.subTest(field=field):
+                def refresh(value):
+                    fields = {"source": {}, "source_meta": {}, field: {"nested": [value]}}
+                    return records.upsert_source(self.sid, "papers", field, **fields, actor="upkeep:manual")
+
+                self.assertEqual(refresh(before), "added")
+                result = refresh(after)
+                row = records.get(self.sid, "papers", field)
+                self.assertEqual((result, row["rev"], type(row[field]["nested"][0])),
+                                 ("updated", 2, type(after)))
+                self.assertEqual(row[field]["nested"][0], after)
+                self.assertEqual(refresh(after), "unchanged")
+
+    def test_refresh_ignores_key_order_fetch_time_and_equivalent_json_numbers(self):
+        source = {"value": {"one": 1, "two": [2.0]}}
+        equivalent = {"value": {"two": [2], "one": 1.0}}
+        self.assertEqual(records.upsert_source(self.sid, "papers", "paper", source, {"fetched_at": 1},
+                                               actor="upkeep:manual"), "added")
+        self.assertEqual(records.upsert_source(self.sid, "papers", "paper", equivalent, {"fetched_at": 2},
+                                               actor="upkeep:manual"), "unchanged")
+        self.assertEqual(records.get(self.sid, "papers", "paper")["rev"], 1)
 
     def test_query_filter_order_pagination_and_data_precedence(self):
         records.upsert_source(self.sid, "papers", "a", {"status": "reading", "title": "A"}, {}, actor="upkeep:manual")

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { mountSpace } from '../../../src/desktop/sandbox/index.js'
 import { createSpaceSession } from '../../../src/desktop/ui/session.mjs'
 import { projectResolver, spaceLoader } from '../../../src/guest/loader.mjs'
+import { guestPort } from './guest-port.mjs'
 
 const sandbox = { format: 1, shell_srcdoc: readFileSync('src/living-spaces/guest/space-host.html', 'utf8') }
 const image = 'data:image/webp;base64,AAAA'
@@ -252,7 +253,7 @@ function guestFixture() {
     documentElement: { cloneNode() { captures++; throw new Error('Capture unavailable '.repeat(30)) } } }
   const window = { parent, innerWidth: 800, innerHeight: 600, scrollX: 0, scrollY: 0,
     addEventListener: (name, cb) => events.set(name, cb), removeEventListener: name => events.delete(name) }
-  const port = { postMessage: message => messages.push(structuredClone(message)), close() {} }
+  const port = guestPort(messages, 'failed')
   const context = vm.createContext({ window, document, console: { log() {} }, setInterval() {}, clearInterval() {} })
   vm.runInContext(`(${spaceLoader.toString()})((${projectResolver.toString()})())`, context)
   events.get('message')({ source: parent, data: { v: 1, type: 'space-boot', grants: [],
@@ -306,7 +307,7 @@ async function renderingFixture(t, { webp = true, decode = async () => {} } = {}
   const messages = [], encodings = [], draws = [], decoded = []
   window.URL.createObjectURL = () => 'blob:fixture'
   window.eval(`(${spaceLoader.toString()})((${projectResolver.toString()})())`)
-  const port = { postMessage: message => messages.push(structuredClone(message)), close() {} }
+  const port = guestPort(messages)
   window.dispatchEvent(new window.MessageEvent('message', { source: window.parent, ports: [port], data: {
     v: 1, type: 'space-boot', grants: [], bundle: { space: { id: 'demo', name: 'Demo' }, rev: 1, manifest: {},
       files: [{ path: 'index.html', mime: 'text/html', text: '<html><head></head><body></body></html>' }] }

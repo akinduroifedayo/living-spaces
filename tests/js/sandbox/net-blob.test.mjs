@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { spaceSrcdoc } from '../../../src/guest/document.mjs'
+import { guestPort } from './guest-port.mjs'
 
 const require = createRequire(join(homedir(), '.hermes/hermes-agent/apps/desktop/node_modules/react/package.json'))
 const { JSDOM } = require('jsdom')
@@ -24,7 +25,7 @@ async function boot(t) {
   }
   t.after(() => dom.window.close())
   window.eval(window.document.querySelector('script').textContent)
-  const port = { postMessage: message => messages.push(structuredClone(message)), close() { this.closed = true } }
+  const port = guestPort(messages)
   const bundle = {
     space: { id: 'net-blob', name: 'Net Blob' }, rev: 1, manifest: {},
     files: [{ path: 'index.html', mime: 'text/html', text: '<html><head></head><body></body></html>' }]
@@ -51,7 +52,7 @@ test('net.blob sends only existing net.fetch options, forces bytes, and preserve
   const f = await boot(t)
   const options = Object.freeze({ method: 'POST', headers: { Authorization: 'Bearer space-supplied', 'Content-Type': 'text/plain' }, body: 'image query', as: 'json', ignored: true })
   const pending = f.api.net.blob(url, options)
-  assert.deepEqual(f.messages, [{ v: 1, id: 1, op: 'net.fetch', args: {
+  assert.deepEqual(f.messages, [{ v: 1, id: 2, op: 'net.fetch', args: {
     url, method: 'POST', headers: options.headers, body: 'image query', as: 'bytes'
   } }])
   reply(f, byteReply())
@@ -73,7 +74,7 @@ test('net.blob forwards defined falsy options for backend validation and omits u
     [{ method: 42, headers: [], body: 0 }, { url, method: 42, headers: [], body: 0, as: 'bytes' }]
   ]) {
     const pending = f.api.net.blob(url, options)
-    assert.deepEqual(f.messages.at(-1), { v: 1, id: f.messages.length, op: 'net.fetch', args })
+    assert.deepEqual(f.messages.at(-1), { v: 1, id: f.messages.length + 1, op: 'net.fetch', args })
     refuse(f, { code: 'invalid', message: 'Backend option validation', reason: 'request_options' })
     await assert.rejects(pending, { name: 'SpaceError', code: 'invalid', message: 'Backend option validation', reason: 'request_options' })
   }
@@ -91,7 +92,7 @@ test('net.blob permits mount and timer retrieval without user activation and acc
     assert.equal(blob.type, mime)
   }
   const pending = await new Promise(resolve => f.window.setTimeout(() => resolve({ result: f.api.net.blob(url) }), 0))
-  assert.deepEqual(f.messages.at(-1), { v: 1, id: 4, op: 'net.fetch', args: { url, as: 'bytes' } })
+  assert.deepEqual(f.messages.at(-1), { v: 1, id: 5, op: 'net.fetch', args: { url, as: 'bytes' } })
   reply(f, byteReply({ status: 299 }))
   assert.equal((await pending.result).type, 'image/png')
 })
@@ -105,7 +106,7 @@ test('net.fetch still returns raw text, json, bytes and HTTP failure replies unc
     [{ as: 'text' }, { url, as: 'text' }, { status: 404, url, headers: {}, text: 'missing' }]
   ]) {
     const pending = f.api.net.fetch(url, options)
-    assert.deepEqual(f.messages.at(-1), { v: 1, id: f.messages.length, op: 'net.fetch', args })
+    assert.deepEqual(f.messages.at(-1), { v: 1, id: f.messages.length + 1, op: 'net.fetch', args })
     reply(f, response)
     assert.strictEqual(await pending, response)
   }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 (unreleased)
+
+- Source refreshes and record filters distinguish JSON booleans from numbers, including inside lists and objects.
+- Removing a Space's entry file marks it as building. Restoring a revision with the entry file makes it active again and preserves saved records. Opening an existing database corrects stale Space statuses.
+- Spaces report when their entry finishes loading or fails, even before the next diagnostics timer fires.
+- Interaction inspection focuses the selected form control before sending text or keys.
+
 ## 0.1.4
 
 - Browse Spaces in a gallery. Each card shows a preview of the Space, kept only on this machine, with its icon, name and how fresh it is. An open Space gives the canvas the whole window, with floating controls, a notice dock and a Details sheet.
