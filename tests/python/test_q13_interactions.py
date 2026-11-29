@@ -256,13 +256,15 @@ class Q13BoundaryTests(Q13Case):
 
 
 FORM = '''<input id=text><select id=kind><option value=a>A</option><option value=b>B</option></select>
-<button id=save>Save</button><button id=edit>Edit</button><button id=bad>Bad</button><main id=out>ready</main>
+<div id=plain>Plain</div><button id=save>Save</button><button id=edit>Edit</button><button id=bad>Bad</button><main id=out>ready</main>
 <script type=module>
-const t=document.querySelector('#text'), o=document.querySelector('#out');
-document.querySelector('#save').onclick=async()=>{ const r=await space.put('notes','new',{text:t.value,kind:document.querySelector('#kind').value}); o.textContent='saved:'+r.data.text };
-document.querySelector('#edit').onclick=async()=>{ const r=await space.get('notes','new'); const s=await space.put('notes','new',{text:'edited'},{baseRev:r.rev}); o.textContent='edited:'+s.rev };
+const t=document.querySelector('#text'), k=document.querySelector('#kind'), o=document.querySelector('#out');
+let draft='', kind='', entered=false; t.onblur=()=>{draft=t.value}; k.onblur=()=>{kind=k.value};
+document.querySelector('#plain').onclick=()=>{document.title=entered?'plain clicked after Enter':'plain clicked'};
+document.querySelector('#save').onclick=async()=>{ const r=await space.put('notes','new',{text:draft,kind}); o.textContent='saved:'+r.data.text };
+document.querySelector('#edit').onclick=async()=>{ const r=await space.get('notes','new'); const s=await space.put('notes','new',{text:'edited'},{baseRev:r.rev}); o.textContent='edited:'+s.rev+':'+r.data.text };
 document.querySelector('#bad').onclick=async()=>{try{await space.put('notes','new',{text:'stale'},{baseRev:0})}catch(e){o.textContent=e.code}};
-t.onkeydown=e=>{if(e.key==='Enter') o.textContent='enter'};
+t.onkeydown=e=>{if(e.key==='Enter') {entered=true; o.textContent='enter'}};
 </script>'''
 
 
@@ -274,16 +276,34 @@ class Q13RuntimeTests(Q13Case):
         report = self.journey(sid, [{'action': 'type', 'selector': '#text', 'text': 'draft'},
                                   {'action': 'key', 'selector': '#text', 'key': 'Enter'},
                                   {'action': 'select', 'selector': '#kind', 'value': 'b'},
-                                  {'action': 'click', 'selector': '#save'}, {'action': 'click', 'selector': '#edit'}],
+                                  {'action': 'click', 'selector': '#save'}, {'action': 'click', 'selector': '#edit'},
+                                  {'action': 'click', 'selector': '#plain'}],
                               timeout_s=30, width=390, height=300, visual={'routes': [{'hash': '', 'landmarks': {'saved': '#out'}}]})
         self.assertEqual(report['interactions']['status'], 'complete', report)
-        self.assertEqual([s['outcome'] for s in report['interactions']['steps']], ['performed'] * 5)
-        self.assertIn('edited:2', report['text']['content'])
+        self.assertEqual([s['outcome'] for s in report['interactions']['steps']], ['performed'] * 6)
+        self.assertIn('edited:2:draft', report['text']['content'])
+        self.assertEqual(report['text']['title'], 'plain clicked after Enter')
         self.assertEqual(report['visual']['evidence'], 'disposable interaction')
         self.assertEqual(report['visual']['status'], 'complete')
         self.assertEqual(report['interactions']['overlay']['changes'][0]['record']['data'], {'text': 'edited', 'kind': 'b'})
         self.assertEqual(table_dump(self.db), before)
         self.assertEqual(self.bytes(), raw)
+
+    def test_q13_changed_focus_target_refuses_text_and_keys(self):
+        cases = [('e.target.remove()', 'type', 'target_unavailable'),
+                 ('e.target.remove()', 'key', 'target_unavailable'),
+                 ('e.target.readOnly=true', 'type', 'target_not_editable'),
+                 ('e.target.type="password"', 'type', 'target_not_editable')]
+        for mutation, action, reason in cases:
+            with self.subTest(mutation=mutation, action=action):
+                sid = self.space('Changed focus target', '<input id=target><script type=module>'
+                                 'document.querySelector("#target").onfocus=e=>{' + mutation + '};</script>')
+                step = {'action': action, 'selector': '#target'}
+                step.update({'text': 'private'} if action == 'type' else {'key': 'Enter'})
+                report = self.journey(sid, [step])
+                self.assertEqual(report['interactions']['status'], 'incomplete', report)
+                self.assertEqual(report['interactions']['steps'][0]['outcome'], 'refused', report)
+                self.assertEqual(report['interactions']['steps'][0]['reason'], reason, report)
 
     def test_q13_missing_disabled_failed_save_stop_remaining_steps(self):
         sid = self.space('Failures', FORM + '<button id=disabled disabled>Disabled</button>')
