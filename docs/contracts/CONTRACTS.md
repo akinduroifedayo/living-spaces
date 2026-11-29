@@ -119,6 +119,7 @@ Error codes: `not_found`, `invalid`, `conflict` (extra: `current` record), `not_
 
 ```python
 # projects.py
+# A non-archived Space is active when its head contains the manifest entry file and building otherwise.
 create_space(name, *, description="", owner, files: dict[str,str|bytes] | None, manifest: dict | None,
              libraries: list[str] = (), author, summary="Created") -> SpaceDetail
 resolve_space(ref: str) -> str              # exact id, else unique case-insensitive exact name; else not_found/ambiguous

@@ -207,13 +207,17 @@ def _check_icon(conn, sid, manifest, files):
         conn.execute("INSERT OR REPLACE INTO icon_checks(space,result) VALUES(?,?)", (sid, limits.dumps(record)))
 
 
+def _revision_status(manifest, files):
+    return "active" if manifest["entry"] in files else "building"
+
+
 def _save_revision(conn, space, manifest, files, *, kind, author, summary, restored_from=None):
     encoded_manifest = limits.object_json(manifest, limits.FILE_BYTES, "manifest")
     rev, at = space["head_rev"] + 1, db.now()
     conn.execute("INSERT INTO revisions(space,rev,parent_rev,kind,restored_from,manifest,files,author,summary,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                  (space["id"], rev, space["head_rev"] or None, kind, restored_from,
                   encoded_manifest, limits.dumps(files), author, summary, at))
-    status = "active" if manifest["entry"] in files else space["status"]
+    status = _revision_status(manifest, files)
     conn.execute("UPDATE spaces SET head_rev=?,name=?,description=?,accent=?,icon=?,status=?,updated_at=? WHERE id=?",
                  (rev, manifest["name"], manifest["description"], manifest["accent"], icons.glyph(manifest["icon"]), status, at, space["id"]))
     _check_icon(conn, space["id"], manifest, files)
@@ -645,7 +649,7 @@ def set_status(sid, status, *, actor):
             upkeep.pause_for_archive(conn, sid)
         if status != "archived":
             revision = _revision(conn, sid)
-            status = "active" if revision["manifest"]["entry"] in revision["files"] else "building"
+            status = _revision_status(revision["manifest"], revision["files"])
         conn.execute("UPDATE spaces SET status=?,archived_at=?,updated_at=? WHERE id=?",
                      (status, db.now() if status == "archived" else None, db.now(), sid))
         if status == "archived":
