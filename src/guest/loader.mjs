@@ -199,7 +199,7 @@ export function spaceLoader(resolver) {
   window.addEventListener('error', e => { faults++; pushLog('error', [e.error || `${e.message} @${e.filename}:${e.lineno}`]) })
   window.addEventListener('unhandledrejection', e => { faults++; pushLog('error', ['unhandled rejection:', e.reason]) })
   document.addEventListener('securitypolicyviolation', e => pushLog('warn', [`blocked by sandbox policy: ${e.effectiveDirective} ${e.blockedURI}`]))
-  const logTimer = setInterval(() => {
+  const flushLogs = () => {
     if (!port || closed || logInFlight || logsDenied) return
     if (!logQueue.length && dropped === reportedDropped && unconfirmed === reportedUnconfirmed && faults === reportedFaults && lifecycle === reportedLifecycle) return
     const entries = logQueue.splice(0)
@@ -234,8 +234,12 @@ export function spaceLoader(resolver) {
       if (error?.code === 'not_granted') { logsDenied = true; logQueue.length = 0; return }
       // A failed reply cannot tell us whether the backend stored the batch.
       unconfirmed += originals
-    }).finally(() => { logInFlight = false })
-  }, 510)
+    }).finally(() => {
+      logInFlight = false
+      if (lifecycle !== reportedLifecycle && !args.lifecycle) flushLogs()
+    })
+  }
+  const logTimer = setInterval(flushLogs, 510)
   const api = {
     meta: null,
     drafts: {
@@ -520,9 +524,11 @@ export function spaceLoader(resolver) {
     }
     boot(e.data.bundle, e.data.grants).then(() => {
       lifecycle = 'loaded'
+      flushLogs()
     }, error => {
       lifecycle = 'failed'
       showError(error)
+      flushLogs()
     })
   })
 }

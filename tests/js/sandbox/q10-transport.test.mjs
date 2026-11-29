@@ -6,13 +6,14 @@ import { readFileSync } from 'node:fs'
 import { spaceLoader, projectResolver } from '../../../src/guest/loader.mjs'
 import { checkGrant, validateRequest } from '../../../src/desktop/sandbox/index.js'
 import { createSpaceSession } from '../../../src/desktop/ui/session.mjs'
+import { guestPort } from './guest-port.mjs'
 
 function guest() {
   const events = new Map(), messages = [], parent = {}
   const element = () => ({attributes:[],style:{},children:[],setAttribute(){},append(...nodes){this.children.push(...nodes)},replaceChildren(){}})
   const document = {head:element(),body:element(),documentElement:element(),createElement:element,querySelector(){return null},addEventListener:(name,fn)=>events.set(name,fn)}
   const window = {parent,addEventListener:(name,fn)=>events.set(name,fn),removeEventListener:name=>events.delete(name)}
-  const port = {postMessage:message=>messages.push(structuredClone(message)),close(){}}
+  const port = guestPort(messages)
   const DOMParser = class {parseFromString(){return {title:'',documentElement:element(),head:{childNodes:[]},body:{attributes:[],childNodes:[]},querySelectorAll(){return []}}}}
   const context=vm.createContext({window,document,DOMParser,Map,Set,Error,TypeError,Promise,Object,JSON,String,Uint8Array,Blob,URL,atob,console:{log(){},warn(){},error(){}},setInterval(){},clearInterval(){}})
   vm.runInContext(`(${spaceLoader.toString()})((${projectResolver.toString()})())`,context)
@@ -26,11 +27,11 @@ test('Q10 guest carries editor request identity and typed unknown outcome withou
   const key={editor:'note',schema:1,collection:'papers',id:'one'}
   const pending=f.api.editor.save({...key,data:{note:'mine'},base_rev:2,request_id:'q10-wire'})
   assert.deepEqual(f.messages[0],{v:1,id:1,op:'editor.save',args:{...key,data:{note:'mine'},base_rev:2},request_id:'q10-wire'})
-  f.port.onmessage({data:{v:1,id:1,ok:false,error:{code:'conflict',message:'Uncertain'},outcome:{status:'unknown'}}})
+  f.port.onmessage({data:{v:1,id:f.messages[0].id,ok:false,error:{code:'conflict',message:'Uncertain'},outcome:{status:'unknown'}}})
   await assert.rejects(pending,error=>error.outcome.status==='unknown')
   const lookup=f.api.editor.outcome({...key,request_id:'q10-wire'})
   assert.equal(f.messages[1].op,'outcome.get')
-  f.port.onmessage({data:{v:1,id:2,ok:true,result:{found:true},outcome:{status:'success'}}})
+  f.port.onmessage({data:{v:1,id:f.messages[1].id,ok:true,result:{found:true},outcome:{status:'success'}}})
   assert.equal((await lookup).found,true)
 })
 
@@ -39,7 +40,7 @@ test('Q10 guest recovery operations reject old-session replies and future calls'
   assert.equal(typeof f.api.drafts?.get,'function')
   const pending=f.api.drafts.get({editor:'note',schema:1,collection:'papers',id:'one'})
   f.port.onmessage({data:{v:1,type:'event',event:'session.closed',payload:{reason:'closed'}}})
-  f.port.onmessage({data:{v:1,id:1,ok:true,result:{draft:{value:'wrong session'}}}})
+  f.port.onmessage({data:{v:1,id:f.messages[0].id,ok:true,result:{draft:{value:'wrong session'}}}})
   await assert.rejects(pending,error=>error.code==='session_invalid')
   await assert.rejects(f.api.drafts.put({}),error=>error.code==='session_invalid')
   assert.equal(f.messages.length,1)

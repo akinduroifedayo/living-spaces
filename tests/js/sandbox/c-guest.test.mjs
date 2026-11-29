@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { spaceSrcdoc } from '../../../src/guest/document.mjs'
+import { guestPort } from './guest-port.mjs'
 
 const require = createRequire(join(homedir(), '.hermes/hermes-agent/apps/desktop/node_modules/react/package.json'))
 const { JSDOM } = require('jsdom')
@@ -25,7 +26,7 @@ async function boot(t, { html = '<html><head></head><body></body></html>', manif
   }
   t.after(() => { dom.window.close(); urls.forEach(url => URL.revokeObjectURL(url)) })
   window.eval(window.document.querySelector('script').textContent)
-  const port = { postMessage: message => messages.push(structuredClone(message)), close() {} }
+  const port = guestPort(messages)
   const bundle = {
     space: { id: 'guest-demo', name: 'Guest Demo' }, rev: 1, manifest,
     files: [{ path: manifest.entry || 'index.html', mime: 'text/html', text: html }, ...files]
@@ -151,7 +152,7 @@ test('space.net.fetch sends exactly the frozen operation and defined fields', as
   for (const [options, args] of cases) {
     const result = api.net.fetch(url, options)
     const message = messages.at(-1)
-    assert.deepEqual(message, { v: 1, id: messages.length, op: 'net.fetch', args })
+    assert.deepEqual(message, { v: 1, id: messages.length + 1, op: 'net.fetch', args })
     const response = { status: 200, url, headers: {}, text: 'Public demo' }
     port.onmessage({ data: { v: 1, id: message.id, ok: true, result: response } })
     assert.deepEqual(await result, response)
