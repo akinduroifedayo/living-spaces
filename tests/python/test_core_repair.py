@@ -1,5 +1,22 @@
 from tests.python.test_core_store import CoreCase
-from living_spaces_core import db, grants
+from living_spaces_core import db, grants, projects, records
+
+
+class EntryStatusRepairTests(CoreCase):
+    def test_reopening_legacy_head_repairs_status_without_touching_history_or_records(self):
+        note = self.put()
+        self.write({"index.html": None})
+        history = projects.list_revisions(self.sid)
+        ready = self.create("Ready")["id"]
+        archived = projects.create_space("Archived", files={"draft.txt": "Draft"}, owner="Demo Hermes", author="user")["id"]
+        with db.write() as conn:
+            conn.execute("UPDATE spaces SET status='archived' WHERE id=?", (archived,))
+            conn.execute("UPDATE spaces SET status='active' WHERE id=?", (self.sid,))
+        db._initialized.discard(str(db.db_path()))
+        self.assertEqual({row["id"]: row["status"] for row in projects.list_spaces()},
+                         {self.sid: "building", ready: "active", archived: "archived"})
+        self.assertEqual(projects.list_revisions(self.sid), history)
+        self.assertEqual(records.get(self.sid, "papers", "paper"), note)
 
 
 class UpkeepLinkMigrationTests(CoreCase):

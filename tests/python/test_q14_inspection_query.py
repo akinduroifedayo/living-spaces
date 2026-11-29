@@ -275,6 +275,18 @@ class Q14InspectionPageTests(_InspectionFixture, CoreCase):
         self.assertEqual([row["id"] for row in legacy["records"]], ["bool"])
         self.assertEqual(self.state(), before)
 
+    def test_live_and_snapshot_filters_distinguish_booleans_from_numbers(self):
+        self.put("flag", {"value": [False]})
+        records.upsert_source(self.sid, "papers", "number", {"value": [0]}, {}, actor="upkeep:manual")
+        adapter = inspection.PassiveAdapter(self.snapshot())
+        for value, expected in (([False], "flag"), ([0.0], "number")):
+            options = {"where": {"value": value}, "page": True}
+            live = records.query(self.sid, "papers", **options)
+            snapshot = self.adapter_query(adapter, **options)
+            for surface, result in (("live", live), ("snapshot", snapshot)):
+                with self.subTest(surface=surface, value=value):
+                    self.assertEqual([row["id"] for row in result["records"]], [expected])
+
     def test_ties_descending_and_default_order(self):
         with patch.object(db, "now", return_value=50.0):
             for rid in ("c", "a", "b"):
